@@ -1,77 +1,141 @@
 package main
 
 import (
+	"dockscope/backend/config"
+	"dockscope/backend/db"
+	"dockscope/backend/handlers"
+	"dockscope/backend/logger"
+	"dockscope/backend/middleware"
 	"log"
 	"net/http"
-	//"time"
-
-	"dockscope/backend/handlers"
-	"dockscope/backend/middleware"
-	"dockscope/backend/logger"
-	"dockscope/backend/db"
 )
 
 func main() {
+	// Load configuration
+	cfg := config.LoadConfig()
+
+	// Initialize database
+	dbInstance, err := db.InitDB()
+	if err != nil {
+		log.Fatalf("Failed to initialize database: %v", err)
+	}
+
+	// Initialize handlers
+	securityHandler := handlers.NewSecurityHandler(dbInstance)
+	enhancedAlertHandler := handlers.NewEnhancedAlertHandler(dbInstance)
+	infrastructureHandler := handlers.NewInfrastructureHandler(dbInstance)
+	userHandler := handlers.NewUserHandler(dbInstance)
+	activityHandler := handlers.NewActivityHandler(dbInstance)
+	smtpHandler := handlers.NewSmtpHandler(dbInstance)
+	emailAlertHandler := handlers.NewEmailAlertHandler(dbInstance)
+
+	// Initialize authentication
+	handlers.InitAuth()
+
+	// Set database instance for alerts handler
+	handlers.SetDB(dbInstance)
+
+	// Register routes
 	mux := http.NewServeMux()
 
-	// Core Docker endpoints
+	// Core endpoints
 	mux.Handle("/containers", middleware.CORS(http.HandlerFunc(handlers.ListContainersHandler)))
-	mux.Handle("/logs/", middleware.CORS(http.HandlerFunc(handlers.GetContainerLogsHandler)))
+	mux.Handle("/containers/actions", middleware.CORS(http.HandlerFunc(handlers.ContainerActionsHandler)))
+	mux.Handle("/metrics", middleware.CORS(http.HandlerFunc(handlers.GetContainerMetricsHandler)))
+	mux.Handle("/logs", middleware.CORS(http.HandlerFunc(handlers.GetContainerLogsHandler)))
+	mux.Handle("/alerts", middleware.CORS(http.HandlerFunc(handlers.ListAlertRulesHandler)))
+	mux.Handle("/alerts/create", middleware.CORS(http.HandlerFunc(handlers.CreateAlertRuleHandler)))
+	mux.Handle("/alerts/update", middleware.CORS(http.HandlerFunc(handlers.UpdateAlertRuleHandler)))
+	mux.Handle("/alerts/delete", middleware.CORS(http.HandlerFunc(handlers.DeleteAlertRuleHandler)))
+	mux.Handle("/health", middleware.CORS(http.HandlerFunc(handlers.HealthHandler)))
+
+	// Agent endpoints
+	mux.Handle("/agent/metrics", middleware.CORS(http.HandlerFunc(handlers.ReceiveAgentMetricsHandler)))
+
+	// Authentication endpoints
+	mux.Handle("/auth/generate-token", middleware.CORS(http.HandlerFunc(handlers.GenerateTokenHandler)))
+	mux.Handle("/auth/validate-token", middleware.CORS(http.HandlerFunc(handlers.ValidateTokenHandler)))
+	mux.Handle("/auth/tokens", middleware.CORS(http.HandlerFunc(handlers.ListTokensHandler)))
+	mux.Handle("/auth/revoke-token", middleware.CORS(http.HandlerFunc(handlers.RevokeTokenHandler)))
+
+	// WebSocket endpoints
 	mux.Handle("/wslogs", middleware.CORS(http.HandlerFunc(handlers.WSLogsHandler)))
 
-	// Metrics from central server (GET) or agents (POST)
-	mux.Handle("/metrics", middleware.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			handlers.GetContainerMetricsHandler(w, r)
-		case http.MethodPost:
-			handlers.ReceiveAgentMetricsHandler(w, r)
+	// Security endpoints
+	mux.Handle("/security/scan", middleware.CORS(http.HandlerFunc(securityHandler.ScanContainer)))
+	mux.Handle("/security/scans", middleware.CORS(http.HandlerFunc(securityHandler.GetSecurityScans)))
+	mux.Handle("/security/compliance/report", middleware.CORS(http.HandlerFunc(securityHandler.GenerateComplianceReport)))
+	mux.Handle("/security/compliance/reports", middleware.CORS(http.HandlerFunc(securityHandler.GetComplianceReports)))
+	mux.Handle("/security/access/log", middleware.CORS(http.HandlerFunc(securityHandler.LogAccess)))
+	mux.Handle("/security/access/logs", middleware.CORS(http.HandlerFunc(securityHandler.GetAccessLogs)))
+	mux.Handle("/security/ssl/certificates", middleware.CORS(http.HandlerFunc(securityHandler.GetSSLCertificates)))
 
-			// ✅ Enhanced agent metrics log
-			host := r.Header.Get("X-Host-ID")
-			if host == "" {
-				host = r.RemoteAddr
-			}
-			//now := time.Now().Format("15:04:05")
+	// Enhanced alerts endpoints
+	mux.Handle("/enhanced-alerts/events", middleware.CORS(http.HandlerFunc(enhancedAlertHandler.GetAlertEvents)))
+	mux.Handle("/enhanced-alerts/channels", middleware.CORS(http.HandlerFunc(enhancedAlertHandler.GetNotificationChannels)))
+	mux.Handle("/enhanced-alerts/acknowledge", middleware.CORS(http.HandlerFunc(enhancedAlertHandler.AcknowledgeAlert)))
 
-		default:
+	// Infrastructure endpoints
+	mux.Handle("/infrastructure/hosts", middleware.CORS(http.HandlerFunc(infrastructureHandler.GetHosts)))
+	mux.Handle("/infrastructure/services", middleware.CORS(http.HandlerFunc(infrastructureHandler.GetServices)))
+	mux.Handle("/infrastructure/load-balancers", middleware.CORS(http.HandlerFunc(infrastructureHandler.GetLoadBalancers)))
+	mux.Handle("/infrastructure/backups", middleware.CORS(http.HandlerFunc(infrastructureHandler.GetBackups)))
+
+	// Admin endpoints
+	mux.Handle("/admin/backup", middleware.CORS(http.HandlerFunc(handlers.SystemBackupHandler)))
+	mux.Handle("/admin/export-logs", middleware.CORS(http.HandlerFunc(handlers.ExportLogsHandler)))
+	mux.Handle("/admin/health", middleware.CORS(http.HandlerFunc(handlers.SystemHealthHandler)))
+
+	// User management endpoints
+	mux.Handle("/users", middleware.CORS(http.HandlerFunc(userHandler.ListUsersHandler)))
+	mux.Handle("/users/create", middleware.CORS(http.HandlerFunc(userHandler.CreateUserHandler)))
+	mux.Handle("/users/update", middleware.CORS(http.HandlerFunc(userHandler.UpdateUserHandler)))
+	mux.Handle("/users/delete", middleware.CORS(http.HandlerFunc(userHandler.DeleteUserHandler)))
+	mux.Handle("/users/get", middleware.CORS(http.HandlerFunc(userHandler.GetUserHandler)))
+	mux.Handle("/users/update-last-login", middleware.CORS(http.HandlerFunc(userHandler.UpdateLastLoginHandler)))
+
+	// Activity endpoints
+	mux.Handle("/activities", middleware.CORS(http.HandlerFunc(activityHandler.GetActivitiesHandler)))
+	mux.Handle("/activities/log", middleware.CORS(http.HandlerFunc(activityHandler.LogActivityHandler)))
+
+	// SMTP endpoints
+	mux.Handle("/admin/smtp/settings", middleware.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("[ROUTE] SMTP settings request: %s %s", r.Method, r.URL.Path)
+		if r.Method == http.MethodGet {
+			log.Printf("[ROUTE] Handling GET request")
+			smtpHandler.GetSmtpSettingsHandler(w, r)
+		} else if r.Method == http.MethodPost {
+			log.Printf("[ROUTE] Handling POST request")
+			smtpHandler.SaveSmtpSettingsHandler(w, r)
+		} else {
+			log.Printf("[ROUTE] Method not allowed: %s", r.Method)
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}
 	})))
+	mux.Handle("/admin/smtp/test", middleware.CORS(http.HandlerFunc(smtpHandler.TestSmtpConnectionHandler)))
 
-	// Metrics WebSocket
-	mux.Handle("/wsmetrics", middleware.CORS(http.HandlerFunc(handlers.WSContainerMetricsHandler)))
+	// Email Alert endpoints
+	mux.Handle("/alerts/email", middleware.CORS(http.HandlerFunc(emailAlertHandler.SendEmailAlert)))
+	mux.Handle("/alerts/email/test", middleware.CORS(http.HandlerFunc(emailAlertHandler.TriggerAlert)))
+    mux.Handle("/email/test-html", middleware.CORS(http.HandlerFunc(handlers.TestHTMLEmail)))
+    // Alias under /api for frontend convenience
+    mux.Handle("/api/email/test-html", middleware.CORS(http.HandlerFunc(handlers.TestHTMLEmail)))
 
-	// Export endpoints
-	mux.Handle("/export/containers", middleware.CORS(http.HandlerFunc(handlers.ExportContainerListHandler)))
-	mux.Handle("/export/logs", middleware.CORS(http.HandlerFunc(handlers.ExportContainerLogsHandler)))
 
-	// Health Check
-	mux.Handle("/health", middleware.CORS(http.HandlerFunc(handlers.HealthHandler)))
 
-	// Alert management
-	mux.Handle("/alerts", middleware.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodPost:
-			handlers.CreateAlertRuleHandler(w, r)
-		case http.MethodGet:
-			handlers.ListAlertRulesHandler(w, r)
-		default:
-			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		}
-	})))
-
-	// New: Receive logs from agents
-
-	/*
-	mux.Handle("/agent/logs", middleware.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodPost:
-			handlers.ReceiveAgentLogsHandler(w, r)
-		default:
-			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		}
-	}))) */
+    // Simple Notification endpoints (working)
+    mux.Handle("/api/notification-preferences", middleware.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        if r.Method == http.MethodGet {
+            handlers.SimpleGetNotificationPreferencesHandler(w, r)
+            return
+        }
+        if r.Method == http.MethodPost {
+            handlers.SimpleSaveNotificationPreferencesHandler(w, r)
+            return
+        }
+        http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+    })))
+	mux.Handle("/api/test-notification", middleware.CORS(http.HandlerFunc(handlers.SimpleTestNotificationHandler)))
 
 	// UI static fallback
 	mux.Handle("/ui/", middleware.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,14 +144,16 @@ func main() {
 
 	// Start background tasks
 	handlers.StartMonitoring()
-	// handlers.LoadAlertsFromFile()
-	db.InitDB()
-	handlers.InitInflux()
+	handlers.InitInflux(cfg)
 	handlers.LoadAlertEventsFromFile()
 	logger.InitLogger("whalewatch.log")
 
-	port := ":9448"
-	log.Printf("Server started on %s", port)
-	log.Fatal(http.ListenAndServe(port, mux))
+	serverAddr := cfg.ServerHost + ":" + cfg.ServerPort
+	log.Printf("Server started on %s", serverAddr)
+	log.Printf("Available endpoints:")
+	log.Printf("  - Security: /security/*")
+	log.Printf("  - Enhanced Alerts: /enhanced-alerts/*")
+	log.Printf("  - Infrastructure: /infrastructure/*")
+	log.Fatal(http.ListenAndServe(serverAddr, mux))
 }
 

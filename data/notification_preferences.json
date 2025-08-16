@@ -1,0 +1,16 @@
+{
+  "emailAlerts": {
+    "enabled": true,
+    "recipients": [
+      "govindkrsingh0605@gmail.com",
+      "govindkrsingh06@gmail.com"
+    ],
+    "alertTypes": {
+      "containerDown": true,
+      "highCpu": true,
+      "highMemory": true,
+      "securityBreach": true
+    },
+    "frequency": "immediate"
+  }
+}

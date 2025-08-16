@@ -5,23 +5,21 @@ import (
 	"fmt"
 	"time"
 
+	"dockscope/backend/config"
+
 	influxdb2 "github.com/influxdata/influxdb-client-go/v2"
 	"github.com/influxdata/influxdb-client-go/v2/api"
 )
 
 var influxClient influxdb2.Client
 var writeAPI api.WriteAPIBlocking
+var cfg *config.Config
 
-const (
-	influxURL    = "http://localhost:8086"
-	influxToken  = "admintoken123"
-	influxOrg    = "dockscope"
-	influxBucket = "dockscope-bucket"
-)
-
-func InitInflux() {
-	influxClient = influxdb2.NewClient(influxURL, influxToken)
-	writeAPI = influxClient.WriteAPIBlocking(influxOrg, influxBucket)
+// InitInflux initializes the InfluxDB client with configuration
+func InitInflux(config *config.Config) {
+	cfg = config
+	influxClient = influxdb2.NewClient(cfg.InfluxURL, cfg.InfluxToken)
+	writeAPI = influxClient.WriteAPIBlocking(cfg.InfluxOrg, cfg.InfluxBucket)
 	fmt.Println("✅ InfluxDB client initialized")
 }
 
@@ -62,10 +60,8 @@ func WriteLogToInflux(hostID, containerID, level, logLine string, ts time.Time) 
 	return err
 }
 
-
-
 func QueryAverageMetric(metricType, containerID, hostID string, duration time.Duration) (float64, error) {
-	queryAPI := influxClient.QueryAPI(influxOrg)
+	queryAPI := influxClient.QueryAPI(cfg.InfluxOrg)
 
 	field := ""
 	switch metricType {
@@ -83,7 +79,7 @@ func QueryAverageMetric(metricType, containerID, hostID string, duration time.Du
 	|> filter(fn: (r) => r._measurement == "container_metrics" and r._field == "%s")
 	|> filter(fn: (r) => r.host_id == "%s" and r.container_id == "%s")
 	|> mean()
-	`, influxBucket, int(duration.Minutes()), field, hostID, containerID)
+	`, cfg.InfluxBucket, int(duration.Minutes()), field, hostID, containerID)
 
 	result, err := queryAPI.Query(context.Background(), query)
 	if err != nil {

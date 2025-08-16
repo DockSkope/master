@@ -1,44 +1,123 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
+	"dockscope/backend/db"
 	"dockscope/backend/logger"
 )
 
+var dbInstance *sql.DB
+
+// SetDB sets the database instance for alerts
+func SetDB(db *sql.DB) {
+	dbInstance = db
+}
+
 // CreateAlertRuleHandler handles creation of new alert rules
 func CreateAlertRuleHandler(w http.ResponseWriter, r *http.Request) {
-	var rule AlertDefinition
+	var rule db.AlertRule
 	if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 		http.Error(w, "Invalid JSON", http.StatusBadRequest)
 		return
 	}
 
-	if rule.ID == "" || rule.ContainerID == "" || rule.Type == "" {
+	if rule.ID == "" || rule.Type == "" {
 		http.Error(w, "Missing required fields", http.StatusBadRequest)
 		return
 	}
 
-	alertsMutex.Lock()
-	alertDefinitions = append(alertDefinitions, rule)
-	alertsMutex.Unlock()
+	// Save to database
+	if err := db.SaveAlertRule(dbInstance, rule); err != nil {
+		log.Printf("[ERROR] Failed to save alert rule: %v", err)
+		http.Error(w, "Failed to save alert rule", http.StatusInternalServerError)
+		return
+	}
 
-	SaveAlertRulesToFile("data/alert_rules.json", alertRules)
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("Alert rule created"))
 }
 
 // ListAlertRulesHandler returns current alert rules
 func ListAlertRulesHandler(w http.ResponseWriter, r *http.Request) {
-	alertsMutex.RLock()
-	defer alertsMutex.RUnlock()
+	if dbInstance == nil {
+		log.Printf("[ERROR] Database instance is nil")
+		http.Error(w, "Database not initialized", http.StatusInternalServerError)
+		return
+	}
+	
+	rules, err := db.LoadAlertRules(dbInstance)
+	if err != nil {
+		log.Printf("[ERROR] Failed to load alert rules: %v", err)
+		http.Error(w, "Failed to load alert rules", http.StatusInternalServerError)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(alertRules)
+	json.NewEncoder(w).Encode(rules)
+}
+
+// UpdateAlertRuleHandler updates an existing alert rule
+func UpdateAlertRuleHandler(w http.ResponseWriter, r *http.Request) {
+	var rule db.AlertRule
+	if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	if rule.ID == "" {
+		http.Error(w, "Alert rule ID is required", http.StatusBadRequest)
+		return
+	}
+
+	// Save to database
+	if err := db.SaveAlertRule(dbInstance, rule); err != nil {
+		log.Printf("[ERROR] Failed to update alert rule: %v", err)
+		http.Error(w, "Failed to update alert rule", http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte("Alert rule updated"))
+}
+
+// DeleteAlertRuleHandler deletes an alert rule
+func DeleteAlertRuleHandler(w http.ResponseWriter, r *http.Request) {
+	var ruleID string
+	
+	// Try to get ID from query parameter first
+	if r.URL.Query().Get("id") != "" {
+		ruleID = r.URL.Query().Get("id")
+	} else {
+		// Try to get ID from request body
+		var requestBody struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&requestBody); err != nil {
+			http.Error(w, "Invalid JSON or missing ID", http.StatusBadRequest)
+			return
+		}
+		ruleID = requestBody.ID
+	}
+	
+	if ruleID == "" {
+		http.Error(w, "Alert rule ID is required", http.StatusBadRequest)
+		return
+	}
+
+	if err := db.DeleteAlertRule(dbInstance, ruleID); err != nil {
+		log.Printf("[ERROR] Failed to delete alert rule: %v", err)
+		http.Error(w, "Failed to delete alert rule", http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte("Alert rule deleted"))
 }
 
 func SaveAlertRulesToFile(filename string, rules []AlertRule) {
