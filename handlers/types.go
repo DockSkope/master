@@ -82,6 +82,7 @@ type AlertRule struct {
 type ContainerInfo struct {
 	ID         string   `json:"id"`
 	Name       string   `json:"name"`
+	Status     string   `json:"status"`
 	CPUPercent float64  `json:"cpu_percent"`
 	MemoryMB   float64  `json:"memory_mb"`
 	Logs       []string `json:"logs,omitempty"`
