@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"dockscope/backend/db"
+	"dockscope/db"
 )
 
 // Activity represents a system activity

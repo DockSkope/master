@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"dockscope/backend/db"
+	"dockscope/db"
 
-	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 )
 
@@ -92,7 +92,7 @@ func checkContainerResource(rule db.AlertRule) {
 	}
 	defer stats.Body.Close()
 
-	var data types.StatsJSON
+	var data container.StatsResponse
 	if err := json.NewDecoder(stats.Body).Decode(&data); err != nil {
 		log.Printf("Failed to decode stats: %v", err)
 		return
@@ -119,7 +119,7 @@ func checkContainerResource(rule db.AlertRule) {
 	}
 }
 
-func calculateCPUPercent(stats types.StatsJSON) float64 {
+func calculateCPUPercent(stats container.StatsResponse) float64 {
 	cpuDelta := float64(stats.CPUStats.CPUUsage.TotalUsage - stats.PreCPUStats.CPUUsage.TotalUsage)
 	systemDelta := float64(stats.CPUStats.SystemUsage - stats.PreCPUStats.SystemUsage)
 

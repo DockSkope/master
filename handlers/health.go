@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	_ "github.com/mattn/go-sqlite3" // SQLite driver
 )
@@ -102,7 +102,7 @@ func getContainerCount(ctx context.Context) int {
 		return 0
 	}
 	
-	containers, err := cli.ContainerList(ctx, types.ContainerListOptions{})
+	containers, err := cli.ContainerList(ctx, container.ListOptions{})
 	if err != nil {
 		return 0
 	}

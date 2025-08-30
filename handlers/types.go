@@ -20,6 +20,11 @@ type ContainerMetrics struct {
 	MemoryHistory []float64 `json:"memory_history"`
 	Logs          []string  `json:"logs,omitempty"`
 	HostID        string    `json:"host_id"`
+	// New fields for enhanced container information
+	Ports         []string  `json:"ports,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	State         string    `json:"state,omitempty"`
 }
 
 // Alert definition structure (defined by user)
@@ -88,6 +93,11 @@ type ContainerInfo struct {
 	Logs       []string `json:"logs,omitempty"`
 	Image      string   `json:"image"`
 	HostID     string   `json:"host_id,omitempty"`
+	// New fields for enhanced container information
+	Ports       []string  `json:"ports,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	State       string    `json:"state,omitempty"`
 }
 
 // 🔁 Shared in-memory variables

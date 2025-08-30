@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"sort"
@@ -10,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
+	"io"
 )
 
 func ListContainersHandler(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +40,7 @@ func ListContainersHandler(w http.ResponseWriter, r *http.Request) {
 	var results []ContainerInfo
 
 	// --- Master containers ---
-	containers, err := cli.ContainerList(ctx, types.ContainerListOptions{})
+	containers, err := cli.ContainerList(ctx, container.ListOptions{})
 	if err != nil {
 		http.Error(w, "Failed to list containers", http.StatusInternalServerError)
 		log.Printf("List error: %v", err)
@@ -54,18 +55,29 @@ func ListContainersHandler(w http.ResponseWriter, r *http.Request) {
 		var cpuPercent, memoryMB float64
 		var status string
 		
-		// Get container status
+		// Get container status and details
 		containerInfo, err := cli.ContainerInspect(ctx, c.ID)
+		var fullImageName string
 		if err == nil {
 			status = containerInfo.State.Status
+			// Get the full image name with tag
+			fullImageName = containerInfo.Config.Image
+			// If it's just the base name without tag, append latest
+			if !strings.Contains(fullImageName, ":") && !strings.Contains(fullImageName, "@") {
+				fullImageName = fullImageName + ":latest"
+			}
 		} else {
 			status = "unknown"
+			fullImageName = c.Image
+			if !strings.Contains(fullImageName, ":") && !strings.Contains(fullImageName, "@") {
+				fullImageName = fullImageName + ":latest"
+			}
 		}
 		
 		if err == nil && stats.Body != nil {
 			defer stats.Body.Close()
 			
-			var data types.StatsJSON
+			var data container.StatsResponse
 			if json.NewDecoder(stats.Body).Decode(&data) == nil {
 				// Calculate CPU percentage with better logic
 				cpuDelta := float64(data.CPUStats.CPUUsage.TotalUsage - data.PreCPUStats.CPUUsage.TotalUsage)
@@ -91,16 +103,52 @@ func ListContainersHandler(w http.ResponseWriter, r *http.Request) {
 				memoryMB = float64(data.MemoryStats.Usage) / 1024 / 1024
 			}
 		}
+
+		// Extract port information
+		var ports []string
+		for _, port := range c.Ports {
+			if port.PublicPort > 0 {
+				portStr := fmt.Sprintf("%d:%d/%s", port.PublicPort, port.PrivatePort, port.Type)
+				ports = append(ports, portStr)
+			} else {
+				portStr := fmt.Sprintf("%d/%s", port.PrivatePort, port.Type)
+				ports = append(ports, portStr)
+			}
+		}
+		log.Printf("DEBUG: Container %s ports: %v", name, ports)
+
+		// Extract timing information
+		var startedAt, finishedAt *time.Time
+		if err == nil {
+			if containerInfo.State.StartedAt != "" {
+				if t, err := time.Parse(time.RFC3339Nano, containerInfo.State.StartedAt); err == nil {
+					startedAt = &t
+					log.Printf("DEBUG: Container %s started at: %v", name, startedAt)
+				}
+			}
+			if containerInfo.State.FinishedAt != "" {
+				if t, err := time.Parse(time.RFC3339Nano, containerInfo.State.FinishedAt); err == nil {
+					finishedAt = &t
+					log.Printf("DEBUG: Container %s finished at: %v", name, finishedAt)
+				}
+			}
+		}
 		
 		info := ContainerInfo{
 			ID:         c.ID[:12],
 			Name:       name,
 			Status:     status,
-			Image:      c.Image,
+			Image:      fullImageName,
 			CPUPercent: cpuPercent,
 			MemoryMB:   memoryMB,
 			HostID:     "master",
+			// New fields
+			Ports:       ports,
+			StartedAt:   startedAt,
+			FinishedAt:  finishedAt,
+			State:       status,
 		}
+		log.Printf("DEBUG: Container %s info: %+v", name, info)
 		if matchesFilters(info, hostIDsFilter, nameFilter, imageFilter, labelFilter) {
 			results = append(results, info)
 		}
@@ -118,6 +166,11 @@ func ListContainersHandler(w http.ResponseWriter, r *http.Request) {
 				MemoryMB:   c.MemoryMB,
 				Logs:       c.Logs,
 				HostID:     hostID,
+				// New fields from agent
+				Ports:       c.Ports,
+				StartedAt:   c.StartedAt,
+				FinishedAt:  c.FinishedAt,
+				State:       c.State,
 			}
 			if matchesFilters(info, hostIDsFilter, nameFilter, imageFilter, labelFilter) {
 				results = append(results, info)
@@ -233,7 +286,7 @@ func ContainerActionsHandler(w http.ResponseWriter, r *http.Request) {
 
 	switch request.Action {
 	case "start":
-		err = cli.ContainerStart(ctx, request.ContainerID, types.ContainerStartOptions{})
+		err = cli.ContainerStart(ctx, request.ContainerID, container.StartOptions{})
 		if err == nil {
 			response.Success = true
 			response.Message = "Container started successfully"
@@ -263,7 +316,7 @@ func ContainerActionsHandler(w http.ResponseWriter, r *http.Request) {
 			response.Message = "Container unpaused successfully"
 		}
 	case "remove":
-		err = cli.ContainerRemove(ctx, request.ContainerID, types.ContainerRemoveOptions{})
+		err = cli.ContainerRemove(ctx, request.ContainerID, container.RemoveOptions{})
 		if err == nil {
 			response.Success = true
 			response.Message = "Container removed successfully"
@@ -283,3 +336,191 @@ func ContainerActionsHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
+// StopContainerHandler handles stopping a container
+func StopContainerHandler(w http.ResponseWriter, r *http.Request, containerID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	ctx := context.Background()
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		log.Printf("Error creating Docker client: %v", err)
+		http.Error(w, "Failed to connect to Docker", http.StatusInternalServerError)
+		return
+	}
+	defer cli.Close()
+
+	// Stop the container
+	timeout := 10
+	err = cli.ContainerStop(ctx, containerID, container.StopOptions{
+		Timeout: &timeout,
+	})
+	if err != nil {
+		log.Printf("Error stopping container %s: %v", containerID, err)
+		http.Error(w, "Failed to stop container", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]string{
+		"message": "Container stopped successfully",
+		"id":      containerID,
+	})
+}
+
+// StartContainerHandler handles starting a container
+func StartContainerHandler(w http.ResponseWriter, r *http.Request, containerID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	ctx := context.Background()
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		log.Printf("Error creating Docker client: %v", err)
+		http.Error(w, "Failed to connect to Docker", http.StatusInternalServerError)
+		return
+	}
+	defer cli.Close()
+
+	// Start the container
+	err = cli.ContainerStart(ctx, containerID, container.StartOptions{})
+	if err != nil {
+		log.Printf("Error starting container %s: %v", containerID, err)
+		http.Error(w, "Failed to start container", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]string{
+		"message": "Container started successfully",
+		"id":      containerID,
+	})
+}
+
+// RemoveContainerHandler handles removing a container
+func RemoveContainerHandler(w http.ResponseWriter, r *http.Request, containerID string) {
+	if r.Method != http.MethodDelete {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	ctx := context.Background()
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		log.Printf("Error creating Docker client: %v", err)
+		http.Error(w, "Failed to connect to Docker", http.StatusInternalServerError)
+		return
+	}
+	defer cli.Close()
+
+	// Remove the container
+	err = cli.ContainerRemove(ctx, containerID, container.RemoveOptions{
+		RemoveVolumes: false,
+		RemoveLinks:   false,
+		Force:         false,
+	})
+	if err != nil {
+		log.Printf("Error removing container %s: %v", containerID, err)
+		http.Error(w, "Failed to remove container", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]string{
+		"message": "Container removed successfully",
+		"id":      containerID,
+	})
+}
+
+// ExecContainerHandler handles executing commands in a container
+func ExecContainerHandler(w http.ResponseWriter, r *http.Request, containerID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Parse request body
+	var request struct {
+		Command string `json:"command"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	if request.Command == "" {
+		http.Error(w, "Command is required", http.StatusBadRequest)
+		return
+	}
+
+	ctx := context.Background()
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		log.Printf("Error creating Docker client: %v", err)
+		http.Error(w, "Failed to connect to Docker", http.StatusInternalServerError)
+		return
+	}
+	defer cli.Close()
+
+	// Create exec configuration
+	execConfig := container.ExecOptions{
+		Cmd:          []string{"sh", "-c", request.Command},
+		AttachStdout: true,
+		AttachStderr: true,
+		AttachStdin:  false,
+		Tty:          false,
+	}
+
+	// Create exec instance
+	execResp, err := cli.ContainerExecCreate(ctx, containerID, execConfig)
+	if err != nil {
+		log.Printf("Error creating exec instance for container %s: %v", containerID, err)
+		http.Error(w, "Failed to create exec instance", http.StatusInternalServerError)
+		return
+	}
+
+	// Attach to exec instance
+	execAttachResp, err := cli.ContainerExecAttach(ctx, execResp.ID, container.ExecStartOptions{})
+	if err != nil {
+		log.Printf("Error attaching to exec instance: %v", err)
+		http.Error(w, "Failed to attach to exec instance", http.StatusInternalServerError)
+		return
+	}
+	defer execAttachResp.Close()
+
+	// Read output
+	output, err := io.ReadAll(execAttachResp.Reader)
+	if err != nil {
+		log.Printf("Error reading exec output: %v", err)
+		http.Error(w, "Failed to read exec output", http.StatusInternalServerError)
+		return
+	}
+
+	// Get exit code
+	inspectResp, err := cli.ContainerExecInspect(ctx, execResp.ID)
+	exitCode := 0
+	if err == nil {
+		exitCode = inspectResp.ExitCode
+	} else {
+		log.Printf("Error inspecting exec instance: %v", err)
+		// Don't return error here as we already have output
+	}
+
+	// Prepare response
+	response := map[string]interface{}{
+		"output":   string(output),
+		"exitCode": exitCode,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(response)
+}

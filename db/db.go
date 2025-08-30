@@ -7,7 +7,7 @@ import (
 	"log"
 	"time"
 
-	"dockscope/backend/utils"
+	"dockscope/utils"
 
 	_ "github.com/mattn/go-sqlite3"
 )
