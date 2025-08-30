@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -260,7 +260,7 @@ func getContainerInfo(ctx context.Context) ([]ContainerInfo, error) {
 		return nil, err
 	}
 
-	containers, err := cli.ContainerList(ctx, types.ContainerListOptions{})
+	containers, err := cli.ContainerList(ctx, container.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +342,7 @@ func exportContainerLogs(w http.ResponseWriter, ctx context.Context, containerID
 	}
 
 	// Get container logs
-	logs, err := cli.ContainerLogs(ctx, containerID, types.ContainerLogsOptions{
+	logs, err := cli.ContainerLogs(ctx, containerID, container.LogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Timestamps: true,

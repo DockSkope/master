@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"dockscope/backend/db"
+	"dockscope/db"
 )
 
 type SmtpSettings struct {

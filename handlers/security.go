@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -481,7 +481,7 @@ func (h *SecurityHandler) analyzeContainersAndGenerateFindings() ([]Finding, Sum
 	}
 	defer cli.Close()
 
-	containers, err := cli.ContainerList(ctx, types.ContainerListOptions{All: true})
+	containers, err := cli.ContainerList(ctx, container.ListOptions{All: true})
 	if err != nil {
 		return h.getBasicFindings(), Summary{TotalFindings: 3, Critical: 0, High: 1, Medium: 1, Low: 1, Passed: 0}
 	}

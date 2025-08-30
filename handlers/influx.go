@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"dockscope/backend/config"
+	"dockscope/config"
 
 	influxdb2 "github.com/influxdata/influxdb-client-go/v2"
 	"github.com/influxdata/influxdb-client-go/v2/api"

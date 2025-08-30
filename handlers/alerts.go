@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"dockscope/backend/db"
-	"dockscope/backend/logger"
+	"dockscope/db"
+	"dockscope/logger"
 )
 
 var dbInstance *sql.DB

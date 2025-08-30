@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	"github.com/gorilla/websocket"
 )
@@ -81,7 +81,7 @@ func GetContainerMetricsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer stats.Body.Close()
 
-	var data types.StatsJSON
+	var data container.StatsResponse
 	if err := json.NewDecoder(stats.Body).Decode(&data); err != nil {
 		log.Println(ColorRed, "[ERROR] Stats decode error:", err, ColorReset)
 		http.Error(w, "Failed to parse stats", http.StatusInternalServerError)
@@ -208,7 +208,7 @@ func WSContainerMetricsHandler(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 
-		var data types.StatsJSON
+		var data container.StatsResponse
 		if err := json.NewDecoder(stats.Body).Decode(&data); err != nil {
 			log.Println(ColorRed, "[ERROR] Stats decode error:", err, ColorReset)
 			break

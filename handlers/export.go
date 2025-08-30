@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 )
 
@@ -26,7 +26,7 @@ func ExportContainerListHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	containers, err := cli.ContainerList(ctx, types.ContainerListOptions{})
+	containers, err := cli.ContainerList(ctx, container.ListOptions{})
 	if err != nil {
 		log.Printf("Error listing containers: %v", err)
 		http.Error(w, "Failed to list Docker containers", http.StatusInternalServerError)

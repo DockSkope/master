@@ -8,12 +8,12 @@ import (
 	"net/smtp"
 	"time"
 
-	"dockscope/backend/db"
+	"dockscope/db"
 
 	"context"
 	"strings"
 
-	dockertypes "github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 )
 
@@ -202,7 +202,7 @@ func resolveContainerName(containerID string) string {
     }
 
     // Fallback: list and match prefix
-    if list, err := cli.ContainerList(ctx, dockertypes.ContainerListOptions{All: true}); err == nil {
+    		if list, err := cli.ContainerList(ctx, container.ListOptions{All: true}); err == nil {
         for _, c := range list {
             if strings.HasPrefix(c.ID, containerID) {
                 if len(c.Names) > 0 {

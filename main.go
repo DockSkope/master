@@ -1,13 +1,14 @@
 package main
 
 import (
-	"dockscope/backend/config"
-	"dockscope/backend/db"
-	"dockscope/backend/handlers"
-	"dockscope/backend/logger"
-	"dockscope/backend/middleware"
+	"dockscope/config"
+	"dockscope/db"
+	"dockscope/handlers"
+	"dockscope/logger"
+	"dockscope/middleware"
 	"log"
 	"net/http"
+	"strings"
 )
 
 func main() {
@@ -41,6 +42,36 @@ func main() {
 	// Core endpoints
 	mux.Handle("/containers", middleware.CORS(http.HandlerFunc(handlers.ListContainersHandler)))
 	mux.Handle("/containers/actions", middleware.CORS(http.HandlerFunc(handlers.ContainerActionsHandler)))
+	
+	// Individual container action endpoints
+	mux.Handle("/containers/", middleware.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Extract container ID from URL path
+		pathParts := strings.Split(r.URL.Path, "/")
+		if len(pathParts) < 4 {
+			http.Error(w, "Invalid container ID", http.StatusBadRequest)
+			return
+		}
+		containerID := pathParts[2]
+		action := pathParts[3]
+		
+		switch action {
+		case "logs":
+			// Use the existing logs handler with container ID as query parameter
+			r.URL.RawQuery = "id=" + containerID
+			handlers.GetContainerLogsHandler(w, r)
+		case "exec":
+			handlers.ExecContainerHandler(w, r, containerID)
+		case "stop":
+			handlers.StopContainerHandler(w, r, containerID)
+		case "start":
+			handlers.StartContainerHandler(w, r, containerID)
+		case "remove":
+			handlers.RemoveContainerHandler(w, r, containerID)
+		default:
+			http.Error(w, "Invalid action", http.StatusBadRequest)
+		}
+	})))
+	
 	mux.Handle("/metrics", middleware.CORS(http.HandlerFunc(handlers.GetContainerMetricsHandler)))
 	mux.Handle("/logs", middleware.CORS(http.HandlerFunc(handlers.GetContainerLogsHandler)))
 	mux.Handle("/alerts", middleware.CORS(http.HandlerFunc(handlers.ListAlertRulesHandler)))

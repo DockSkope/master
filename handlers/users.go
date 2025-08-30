@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"dockscope/backend/db"
+	"dockscope/db"
 )
 
 type UserHandler struct {
