@@ -82,6 +82,11 @@ func main() {
 
 	// Agent endpoints
 	mux.Handle("/agent/metrics", middleware.CORS(http.HandlerFunc(handlers.ReceiveAgentMetricsHandler)))
+	
+	// System metrics endpoints
+	mux.Handle("/system/metrics", middleware.CORS(http.HandlerFunc(handlers.GetSystemMetricsHandler)))
+	mux.Handle("/system/metrics/history", middleware.CORS(http.HandlerFunc(handlers.GetSystemMetricsHistoryHandler)))
+	mux.Handle("/agent/system-metrics", middleware.CORS(http.HandlerFunc(handlers.GetAgentSystemMetricsHandler)))
 
 	// Authentication endpoints
 	mux.Handle("/auth/generate-token", middleware.CORS(http.HandlerFunc(handlers.GenerateTokenHandler)))
