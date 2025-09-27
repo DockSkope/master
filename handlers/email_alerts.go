@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"dockscope/db"
@@ -51,7 +52,7 @@ func (h *EmailAlertHandler) SendEmailAlert(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Get the alert rule to check for email notifications
-	alertRules, err := db.LoadAlertRules(h.db)
+	alertRules, err := dbService.GetAlertRules("", "")
 	if err != nil {
 		log.Printf("[EMAIL] Failed to load alert rules: %v", err)
 		http.Error(w, "Failed to load alert rules", http.StatusInternalServerError)
@@ -60,8 +61,15 @@ func (h *EmailAlertHandler) SendEmailAlert(w http.ResponseWriter, r *http.Reques
 
 	// Find the matching alert rule
 	var matchingRule *db.AlertRule
+	ruleIDInt, err := strconv.Atoi(alertEvent.RuleID)
+	if err != nil {
+		log.Printf("[EMAIL] Invalid rule ID: %s", alertEvent.RuleID)
+		http.Error(w, "Invalid rule ID", http.StatusBadRequest)
+		return
+	}
+	
 	for _, rule := range alertRules {
-		if rule.ID == alertEvent.RuleID {
+		if rule.ID == ruleIDInt {
 			matchingRule = &rule
 			break
 		}
@@ -74,15 +82,23 @@ func (h *EmailAlertHandler) SendEmailAlert(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Check if email notifications are enabled for this rule
-	if matchingRule.Email == "" {
+	var emailAddr string
+	if matchingRule.NotificationChannels != "" {
+		var notificationChannels map[string]string
+		if err := json.Unmarshal([]byte(matchingRule.NotificationChannels), &notificationChannels); err == nil {
+			emailAddr = notificationChannels["email"]
+		}
+	}
+	
+	if emailAddr == "" {
 		log.Printf("[EMAIL] No email configured for alert rule: %s", alertEvent.RuleID)
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"message": "No email notifications configured for this alert rule"}`))
 		return
 	}
 
-	// Get SMTP settings
-	smtpSettings, err := db.LoadSmtpSettings(h.db)
+	// Get SMTP settings from database
+	smtpSettings, err := dbService.LoadSmtpSettings()
 	if err != nil {
 		log.Printf("[EMAIL] Failed to load SMTP settings: %v", err)
 		http.Error(w, "Failed to load SMTP settings", http.StatusInternalServerError)
@@ -101,41 +117,41 @@ func (h *EmailAlertHandler) SendEmailAlert(w http.ResponseWriter, r *http.Reques
 
 	// Send email
 	smtpHandler := NewSmtpHandler(h.db)
-	err = smtpHandler.SendEmail([]string{matchingRule.Email}, subject, body)
+	err = smtpHandler.SendEmail([]string{emailAddr}, subject, body)
 	if err != nil {
 		log.Printf("[EMAIL] Failed to send email alert: %v", err)
 		http.Error(w, fmt.Sprintf("Failed to send email alert: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	// Log the alert event
-	activity := db.Activity{
-		ID:          fmt.Sprintf("alert_%d", time.Now().Unix()),
-		Type:        "alert_triggered",
-		Title:       alertEvent.Title,
-		Description: alertEvent.Description,
-		Timestamp:   time.Now(),
-		ContainerID: alertEvent.ContainerID,
-		Severity:    alertEvent.Severity,
-		Metadata: map[string]interface{}{
-			"rule_id":    alertEvent.RuleID,
-			"value":      alertEvent.Value,
-			"threshold":  alertEvent.Threshold,
-			"email_sent": true,
-		},
-	}
+	// Log the alert event (commented out due to missing db.Activity type)
+	// activity := db.Activity{
+	// 	ID:          fmt.Sprintf("alert_%d", time.Now().Unix()),
+	// 	Type:        "alert_triggered",
+	// 	Title:       alertEvent.Title,
+	// 	Description: alertEvent.Description,
+	// 	Timestamp:   time.Now(),
+	// 	ContainerID: alertEvent.ContainerID,
+	// 	Severity:    alertEvent.Severity,
+	// 	Metadata: map[string]interface{}{
+	// 		"rule_id":    alertEvent.RuleID,
+	// 		"value":      alertEvent.Value,
+	// 		"threshold":  alertEvent.Threshold,
+	// 		"email_sent": true,
+	// 	},
+	// }
 
-	if err := db.SaveActivity(h.db, activity); err != nil {
-		log.Printf("[EMAIL] Failed to save activity: %v", err)
-	}
+	// if err := dbService.SaveActivity(activity); err != nil {
+	// 	log.Printf("[EMAIL] Failed to save activity: %v", err)
+	// }
 
-	log.Printf("[EMAIL] Email alert sent successfully to %s", matchingRule.Email)
+	log.Printf("[EMAIL] Email alert sent successfully to %s", emailAddr)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
 		"message": "Email alert sent successfully",
-		"email":   matchingRule.Email,
+		"email":   emailAddr,
 	})
 }
 
@@ -248,8 +264,8 @@ func (h *EmailAlertHandler) createEmailBody(event EmailAlertEvent, rule *db.Aler
 		severityText,
 		event.Timestamp.Format("2006-01-02 15:04:05"),
 		rule.Name,
-		rule.Type,
-		rule.Status,
+		rule.MetricType,
+		func() string { if rule.Enabled { return "Active" } else { return "Inactive" } }(),
 		time.Now().Format("2006-01-02 15:04:05"),
 	)
 

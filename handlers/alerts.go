@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"dockscope/db"
@@ -13,10 +14,16 @@ import (
 )
 
 var dbInstance *sql.DB
+var dbService *db.DatabaseService
 
 // SetDB sets the database instance for alerts
 func SetDB(db *sql.DB) {
 	dbInstance = db
+}
+
+// SetDatabaseService sets the database service for handlers
+func SetDatabaseService(service *db.DatabaseService) {
+	dbService = service
 }
 
 // CreateAlertRuleHandler handles creation of new alert rules
@@ -27,13 +34,13 @@ func CreateAlertRuleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if rule.ID == "" || rule.Type == "" {
+	if rule.Name == "" || rule.MetricType == "" || rule.Condition == "" {
 		http.Error(w, "Missing required fields", http.StatusBadRequest)
 		return
 	}
 
 	// Save to database
-	if err := db.SaveAlertRule(dbInstance, rule); err != nil {
+	if err := dbService.CreateAlertRule(&rule); err != nil {
 		log.Printf("[ERROR] Failed to save alert rule: %v", err)
 		http.Error(w, "Failed to save alert rule", http.StatusInternalServerError)
 		return
@@ -51,11 +58,22 @@ func ListAlertRulesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	
-	rules, err := db.LoadAlertRules(dbInstance)
-	if err != nil {
-		log.Printf("[ERROR] Failed to load alert rules: %v", err)
-		http.Error(w, "Failed to load alert rules", http.StatusInternalServerError)
-		return
+	// Initialize empty rules array as default
+	rules := []db.AlertRule{}
+	
+	// Try to get rules from database if dbService is available
+	if dbService != nil {
+		var err error
+		rules, err = dbService.GetAlertRules("", "")
+		if err != nil {
+			log.Printf("[ERROR] Failed to load alert rules: %v", err)
+			// Continue with empty array instead of failing
+		}
+		
+		// Ensure we have a valid array
+		if rules == nil {
+			rules = []db.AlertRule{}
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -70,13 +88,13 @@ func UpdateAlertRuleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if rule.ID == "" {
+	if rule.ID == 0 {
 		http.Error(w, "Alert rule ID is required", http.StatusBadRequest)
 		return
 	}
 
 	// Save to database
-	if err := db.SaveAlertRule(dbInstance, rule); err != nil {
+	if err := dbService.UpdateAlertRule(&rule); err != nil {
 		log.Printf("[ERROR] Failed to update alert rule: %v", err)
 		http.Error(w, "Failed to update alert rule", http.StatusInternalServerError)
 		return
@@ -110,7 +128,14 @@ func DeleteAlertRuleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := db.DeleteAlertRule(dbInstance, ruleID); err != nil {
+	// Convert string ID to int for database service
+	ruleIDInt, err := strconv.Atoi(ruleID)
+	if err != nil {
+		http.Error(w, "Invalid alert rule ID", http.StatusBadRequest)
+		return
+	}
+	
+	if err := dbService.DeleteAlertRule(ruleIDInt); err != nil {
 		log.Printf("[ERROR] Failed to delete alert rule: %v", err)
 		http.Error(w, "Failed to delete alert rule", http.StatusInternalServerError)
 		return

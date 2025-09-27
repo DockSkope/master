@@ -58,18 +58,18 @@ func monitorLoop() {
 
 func checkAllAlerts() {
 	// Load alert rules from database
-	rules, err := db.LoadAlertRules(dbInstance)
+	rules, err := dbService.GetAlertRules("", "")
 	if err != nil {
 		log.Printf("Failed to load alert rules: %v", err)
 		return
 	}
 
 	for _, rule := range rules {
-		if rule.Status != "active" {
+		if !rule.Enabled {
 			continue
 		}
 
-		switch rule.Type {
+		switch rule.MetricType {
 		case "high_cpu", "high_memory":
 			checkContainerResource(rule)
 		}
@@ -101,16 +101,16 @@ func checkContainerResource(rule db.AlertRule) {
 	var currentValue float64
 	var message string
 
-	switch rule.Type {
+	switch rule.MetricType {
 	case "high_cpu":
 		currentValue = calculateCPUPercent(data)
-		if currentValue > rule.Threshold {
-			message = fmt.Sprintf("CPU usage %.2f%% exceeds threshold %.2f%%", currentValue, rule.Threshold)
+		if rule.Threshold != nil && currentValue > *rule.Threshold {
+			message = fmt.Sprintf("CPU usage %.2f%% exceeds threshold %.2f%%", currentValue, *rule.Threshold)
 		}
 	case "high_memory":
 		currentValue = float64(data.MemoryStats.Usage) / 1024 / 1024 // MB
-		if currentValue > rule.Threshold {
-			message = fmt.Sprintf("Memory usage %.2f MB exceeds threshold %.2f MB", currentValue, rule.Threshold)
+		if rule.Threshold != nil && currentValue > *rule.Threshold {
+			message = fmt.Sprintf("Memory usage %.2f MB exceeds threshold %.2f MB", currentValue, *rule.Threshold)
 		}
 	}
 
@@ -144,14 +144,14 @@ func sendAlert(rule db.AlertRule, message string) {
 	// Send email notifications based on preferences
 	if preferences.EmailAlerts.Enabled && len(preferences.EmailAlerts.Recipients) > 0 {
 		// Check if this alert type is enabled
-		alertType := getAlertTypeFromRule(rule.Type)
+		alertType := getAlertTypeFromRule(rule.MetricType)
 		if isAlertTypeEnabled(preferences.EmailAlerts.AlertTypes, alertType) {
 			// Send to all configured recipients
 			for _, recipient := range preferences.EmailAlerts.Recipients {
 				htmlBody := createHTMLAlertEmail(rule, message)
 				err := SendHTMLEmailNotification(
 					recipient,
-					"[DockScope Alert] "+rule.Type,
+					"[DockScope Alert] "+rule.MetricType,
 					htmlBody,
 				)
 				if err != nil {
@@ -165,7 +165,7 @@ func sendAlert(rule db.AlertRule, message string) {
 
 	// Send Slack notifications if configured
 	if preferences.Slack.Enabled && preferences.Slack.WebhookURL != "" {
-		alertType := getAlertTypeFromRule(rule.Type)
+		alertType := getAlertTypeFromRule(rule.MetricType)
 		if isAlertTypeEnabled(preferences.Slack.AlertTypes, alertType) {
 			sendSlackNotification(preferences.Slack.WebhookURL, message, rule)
 		}
@@ -173,7 +173,7 @@ func sendAlert(rule db.AlertRule, message string) {
 
 	// Send Teams notifications if configured
 	if preferences.Teams.Enabled && preferences.Teams.WebhookURL != "" {
-		alertType := getAlertTypeFromRule(rule.Type)
+		alertType := getAlertTypeFromRule(rule.MetricType)
 		if isAlertTypeEnabled(preferences.Teams.AlertTypes, alertType) {
 			sendTeamsNotification(preferences.Teams.WebhookURL, message, rule)
 		}
@@ -182,27 +182,33 @@ func sendAlert(rule db.AlertRule, message string) {
 
 // sendAlertLegacy is the old method for backward compatibility
 func sendAlertLegacy(rule db.AlertRule, message string) {
-	if rule.SlackWebhook != "" {
-		sendSlackNotification(rule.SlackWebhook, message, rule)
+	// Parse notification channels from JSON
+	var channels map[string]interface{}
+	if rule.NotificationChannels != "" {
+		json.Unmarshal([]byte(rule.NotificationChannels), &channels)
 	}
 
-	if rule.Email != "" {
+	if slackWebhook, ok := channels["slack_webhook"].(string); ok && slackWebhook != "" {
+		sendSlackNotification(slackWebhook, message, rule)
+	}
+
+	if email, ok := channels["email"].(string); ok && email != "" {
 		// Split email addresses by comma and send to each
-		emails := strings.Split(rule.Email, ",")
-		for _, email := range emails {
-			email = strings.TrimSpace(email)
-			if email != "" {
+		emails := strings.Split(email, ",")
+		for _, emailAddr := range emails {
+			emailAddr = strings.TrimSpace(emailAddr)
+			if emailAddr != "" {
 				// Create HTML email content
 				htmlBody := createHTMLAlertEmail(rule, message)
 				err := SendHTMLEmailNotification(
-					email,
-					"[DockScope Alert] "+rule.Type,
+					emailAddr,
+					"[DockScope Alert] "+rule.MetricType,
 					htmlBody,
 				)
 				if err != nil {
-					log.Printf("Failed to send email alert to %s: %v", email, err)
+					log.Printf("Failed to send email alert to %s: %v", emailAddr, err)
 				} else {
-					log.Printf("Email alert sent successfully to %s", email)
+					log.Printf("Email alert sent successfully to %s", emailAddr)
 				}
 			}
 		}
@@ -213,8 +219,8 @@ func sendAlertLegacy(rule db.AlertRule, message string) {
 func sendSlackNotification(webhookURL string, message string, rule db.AlertRule) {
 	// Create Slack message with rich formatting
 	attachment := Attachment{
-		Color:     getSeverityColor(rule.Type),
-		Title:     fmt.Sprintf("DockScope Alert: %s", rule.Type),
+		Color:     getSeverityColor(rule.MetricType),
+		Title:     fmt.Sprintf("DockScope Alert: %s", rule.MetricType),
 		Text:      message,
 		Timestamp: time.Now().Unix(),
 		Fields: []Field{
@@ -323,11 +329,11 @@ func sendTeamsNotification(webhookURL string, message string, rule db.AlertRule)
 	teamsMessage := map[string]interface{}{
 		"@type": "MessageCard",
 		"@context": "http://schema.org/extensions",
-		"themeColor": getSeverityColor(rule.Type),
-		"summary": fmt.Sprintf("DockScope Alert: %s", rule.Type),
+		"themeColor": getSeverityColor(rule.MetricType),
+		"summary": fmt.Sprintf("DockScope Alert: %s", rule.MetricType),
 		"sections": []map[string]interface{}{
 			{
-				"activityTitle": fmt.Sprintf("DockScope Alert: %s", rule.Type),
+				"activityTitle": fmt.Sprintf("DockScope Alert: %s", rule.MetricType),
 				"activitySubtitle": time.Now().Format("2006-01-02 15:04:05"),
 				"text": message,
 				"facts": []map[string]interface{}{

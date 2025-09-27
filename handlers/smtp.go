@@ -40,7 +40,7 @@ func NewSmtpHandler(db *sql.DB) *SmtpHandler {
 
 // GetSmtpSettingsHandler returns current SMTP settings
 func (h *SmtpHandler) GetSmtpSettingsHandler(w http.ResponseWriter, r *http.Request) {
-	settings, err := db.LoadSmtpSettings(h.db)
+	settings, err := dbService.LoadSmtpSettings()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to load SMTP settings: %v", err), http.StatusInternalServerError)
 		return
@@ -77,7 +77,7 @@ func (h *SmtpHandler) SaveSmtpSettingsHandler(w http.ResponseWriter, r *http.Req
 	}
 	log.Printf("[SMTP] Saving to DB: %+v", dbSettings)
 
-	if err := db.SaveSmtpSettings(h.db, dbSettings); err != nil {
+	if err := dbService.SaveSmtpSettings(&dbSettings); err != nil {
 		log.Printf("[SMTP] Failed to save SMTP settings: %v", err)
 		http.Error(w, fmt.Sprintf("Failed to save SMTP settings: %v", err), http.StatusInternalServerError)
 		return
@@ -198,7 +198,7 @@ func (h *SmtpHandler) testSmtpConnection(settings SmtpSettings) (bool, string) {
 // SendEmail sends an email using the configured SMTP settings
 func (h *SmtpHandler) SendEmail(to []string, subject, body string) error {
 	// Load settings from database
-	settings, err := db.LoadSmtpSettings(h.db)
+	settings, err := dbService.LoadSmtpSettings()
 	if err != nil {
 		return fmt.Errorf("failed to load SMTP settings: %v", err)
 	}
